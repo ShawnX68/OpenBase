@@ -1,0 +1,18 @@
+# Raspberry Pi 4B (4GB/8GB ARM64) tuned override.
+# Run with:
+#   docker compose -f docker-compose.yml -f docker-compose.pi.yml up -d --build
+
+services:
+  eufy-security-ws:
+    mem_limit: 256m
+
+  openbase:
+    environment:
+      OPENBASE_HARDWARE_PROFILE: "pi4b"
+      # Motion pre-filter gates AI so CPU stays cool; 1 FPS analysis on wired cams
+      OPENBASE_AI_FPS: "1"
+      OPENBASE_AI_THREADS: "2"
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+    mem_limit: 1536m
+    cpus: "3.0"

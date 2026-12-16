@@ -1,0 +1,66 @@
+services:
+  eufy-security-ws:
+    image: bropat/eufy-security-ws:latest
+    container_name: openbase-eufy-ws
+    restart: unless-stopped
+    environment:
+      USERNAME: ${EUFY_USERNAME:-}
+      PASSWORD: ${EUFY_PASSWORD:-}
+      COUNTRY: ${EUFY_COUNTRY:-US}
+      LANGUAGE: ${EUFY_LANGUAGE:-en}
+      TRUSTED_DEVICE_NAME: ${EUFY_TRUSTED_DEVICE_NAME:-OpenBase}
+      EVENT_DURATION_SECONDS: "15"
+    volumes:
+      - ./data/eufy-ws:/data
+    ports:
+      - "${EUFY_WS_PORT:-3000}:3000"
+    networks:
+      - openbase-net
+
+  openbase:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: openbase-core
+    restart: unless-stopped
+    depends_on:
+      - eufy-security-ws
+    ports:
+      - "${OPENBASE_PORT:-8080}:8080"
+    environment:
+      OPENBASE_HOST: "0.0.0.0"
+      OPENBASE_PORT: "8080"
+      OPENBASE_DATA_DIR: "/app/data"
+      OPENBASE_MODELS_DIR: "/app/models"
+      OPENBASE_CONFIG_FILE: "/app/config/cameras.yaml"
+      OPENBASE_EUFY_WS_URL: "ws://eufy-security-ws:3000"
+      OPENBASE_EUFY_ENABLED: "${EUFY_ENABLED:-true}"
+      OPENBASE_HARDWARE_PROFILE: "${OPENBASE_HARDWARE_PROFILE:-laptop}"
+      OPENBASE_MAX_STORAGE_GB: "${OPENBASE_MAX_STORAGE_GB:-100}"
+      OPENBASE_RETENTION_DAYS: "${OPENBASE_RETENTION_DAYS:-14}"
+      OPENBASE_AI_ENABLED: "${OPENBASE_AI_ENABLED:-true}"
+      OPENBASE_AI_FPS: "${OPENBASE_AI_FPS:-2}"
+      OPENBASE_AI_CONFIDENCE: "${OPENBASE_AI_CONFIDENCE:-0.45}"
+      OPENBASE_FACE_RECOGNITION_ENABLED: "${OPENBASE_FACE_RECOGNITION_ENABLED:-true}"
+      OPENBASE_FACE_MATCH_THRESHOLD: "${OPENBASE_FACE_MATCH_THRESHOLD:-0.42}"
+      OPENBASE_DOORBELL_CLIP_SECONDS: "${OPENBASE_DOORBELL_CLIP_SECONDS:-30}"
+      OPENBASE_SEGMENT_SECONDS: "${OPENBASE_SEGMENT_SECONDS:-300}"
+      OPENBASE_NTFY_URL: "${NTFY_URL:-}"
+      OPENBASE_NTFY_TOPIC: "${NTFY_TOPIC:-}"
+      OPENBASE_NTFY_TOKEN: "${NTFY_TOKEN:-}"
+      OPENBASE_TELEGRAM_BOT_TOKEN: "${TELEGRAM_BOT_TOKEN:-}"
+      OPENBASE_TELEGRAM_CHAT_ID: "${TELEGRAM_CHAT_ID:-}"
+      OPENBASE_DISCORD_WEBHOOK_URL: "${DISCORD_WEBHOOK_URL:-}"
+      OPENBASE_CUSTOM_WEBHOOK_URL: "${CUSTOM_WEBHOOK_URL:-}"
+      OPENBASE_ALERT_COOLDOWN_SECONDS: "${ALERT_COOLDOWN_SECONDS:-30}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      - ./config:/app/config
+      - ${OPENBASE_STORAGE_PATH:-./data}:/app/data
+      - ./models:/app/models
+    networks:
+      - openbase-net
+
+networks:
+  openbase-net:
+    driver: bridge

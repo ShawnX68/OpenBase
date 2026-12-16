@@ -1,0 +1,75 @@
+# =============================================================================
+# OpenBase Camera Configuration
+# Copy to config/cameras.yaml (or manage cameras directly from the Web UI).
+#
+# Pre-configured for your 5 Eufy devices:
+#   - 2x Eufy Video Doorbell C30 (battery, P2P event-triggered via eufy-security-ws)
+#   - 2x Eufy Indoor Cam Pan & Tilt 2K (wired, native RTSP 24/7 + PTZ via Eufy WS)
+#   - 1x Eufy Indoor Cam 2K (wired, native RTSP 24/7)
+# =============================================================================
+
+cameras:
+  - id: front_doorbell
+    name: "Front Doorbell C30"
+    model: "Video Doorbell C30"
+    source_type: "eufy_p2p"       # Battery doorbell — wakes on ring/motion or Live button
+    eufy_serial: ""               # Auto-filled via "Discover Eufy Devices" in the UI, or paste serial (e.g. T8224...)
+    rtsp_url: ""
+    record_24_7: false            # Keep false for battery doorbells to preserve battery
+    ai_enabled: true
+    face_recognition: true
+    ptz_capable: false
+    clip_seconds: 30
+    notify_on: ["ring", "person", "package", "vehicle", "pet"]
+
+  - id: back_doorbell
+    name: "Back Doorbell C30"
+    model: "Video Doorbell C30"
+    source_type: "eufy_p2p"
+    eufy_serial: ""               # Auto-filled via Discover Eufy Devices
+    rtsp_url: ""
+    record_24_7: false
+    ai_enabled: true
+    face_recognition: true
+    ptz_capable: false
+    clip_seconds: 30
+    notify_on: ["ring", "person", "package", "pet"]
+
+  - id: living_room_ptz
+    name: "Living Room Pan & Tilt"
+    model: "Indoor Cam Pan & Tilt 2K"
+    source_type: "rtsp"           # Enable NAS (RTSP) in Eufy App -> Settings -> Storage
+    rtsp_url: "rtsp://eufy_user:eufy_pass@192.168.1.50/live0"
+    eufy_serial: ""               # Optional: add serial to enable Pan & Tilt controls in UI
+    record_24_7: true             # Continuous stream-copy MP4 recording (zero re-encoding)
+    ai_enabled: true
+    face_recognition: true
+    ptz_capable: true
+    clip_seconds: 25
+    notify_on: ["person", "pet"]
+
+  - id: hallway_ptz
+    name: "Hallway Pan & Tilt"
+    model: "Indoor Cam Pan & Tilt 2K"
+    source_type: "rtsp"
+    rtsp_url: "rtsp://eufy_user:eufy_pass@192.168.1.51/live0"
+    eufy_serial: ""               # Optional: add serial to enable Pan & Tilt controls in UI
+    record_24_7: true
+    ai_enabled: true
+    face_recognition: true
+    ptz_capable: true
+    clip_seconds: 25
+    notify_on: ["person", "pet"]
+
+  - id: kitchen_cam
+    name: "Kitchen Indoor Cam"
+    model: "Indoor Cam 2K"
+    source_type: "rtsp"
+    rtsp_url: "rtsp://eufy_user:eufy_pass@192.168.1.52/live0"
+    eufy_serial: ""
+    record_24_7: true
+    ai_enabled: true
+    face_recognition: true
+    ptz_capable: false
+    clip_seconds: 25
+    notify_on: ["person", "pet"]

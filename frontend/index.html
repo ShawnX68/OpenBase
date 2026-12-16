@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenBase — Local Security Hub</title>
+  <link rel="stylesheet" href="/assets/css/tokens.css" />
+  <link rel="stylesheet" href="/assets/css/app.css" />
+  <script defer src="https://cdn.jsdelivr.net/npm/hls.js@1.5.17/dist/hls.min.js"></script>
+  <script type="module" src="/assets/js/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar" aria-label="Primary navigation">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <circle cx="12" cy="11" r="2.5"/>
+          </svg>
+        </div>
+        <div class="brand-text">
+          <span class="brand-name">OpenBase</span>
+          <span class="brand-sub" id="hwProfileBadge">Local hub</span>
+        </div>
+      </div>
+
+      <nav class="nav">
+        <button class="nav-btn is-active" data-view="cameras" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="14" height="14" rx="2"/><polygon points="22 7 16 12 22 17 22 7"/></svg>
+          <span>Cameras</span>
+        </button>
+        <button class="nav-btn" data-view="events" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+          <span>Events</span>
+          <span class="nav-count" id="navEventsToday">0</span>
+        </button>
+        <button class="nav-btn" data-view="faces" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+          <span>Familiar faces</span>
+          <span class="nav-count" id="navFacesCount">0</span>
+        </button>
+        <button class="nav-btn" data-view="storage" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14c0 1.66 4.03 3 9 3s9-1.34 9-3V5"/><path d="M3 12c0 1.66 4.03 3 9 3s9-1.34 9-3"/></svg>
+          <span>Storage</span>
+        </button>
+        <button class="nav-btn" data-view="settings" type="button">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+          <span>Settings</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer" id="sidebarStatus">
+        <div class="status-row">
+          <span>Eufy bridge</span>
+          <strong id="eufyBridgeState">Checking</strong>
+        </div>
+        <div class="status-row">
+          <span>Local AI</span>
+          <strong id="aiEngineState">Checking</strong>
+        </div>
+      </div>
+    </aside>
+
+    <main class="main">
+      <div id="authBanner" class="banner is-hidden" role="alert">
+        <div class="banner-body">
+          <strong id="authBannerTitle">Eufy verification required</strong>
+          <span id="authBannerMsg">Open Settings to enter your Eufy verification code so your C30 doorbells can connect.</span>
+        </div>
+        <button class="btn btn-primary" type="button" id="authBannerBtn">Open verification</button>
+      </div>
+
+      <!-- CAMERAS VIEW -->
+      <section class="view is-active" id="view-cameras">
+        <header class="view-header">
+          <div>
+            <h1>Cameras</h1>
+            <p class="subtitle">Live feeds, doorbell wake controls, and Pan &amp; Tilt steering</p>
+          </div>
+          <div class="header-actions">
+            <button class="btn btn-secondary" id="btnRefreshCameras" type="button">Refresh</button>
+            <button class="btn btn-primary" id="btnAddCamera" type="button">Add camera</button>
+          </div>
+        </header>
+        <div class="camera-grid" id="cameraGrid"></div>
+      </section>
+
+      <!-- EVENTS VIEW -->
+      <section class="view" id="view-events">
+        <header class="view-header">
+          <div>
+            <h1>Events timeline</h1>
+            <p class="subtitle">AI-classified alerts, doorbell rings, and saved clips</p>
+          </div>
+          <div class="filter-bar">
+            <select id="filterCamera" aria-label="Filter by camera">
+              <option value="">All cameras</option>
+            </select>
+            <select id="filterType" aria-label="Filter by detection type">
+              <option value="">All types</option>
+              <option value="ring">Doorbell ring</option>
+              <option value="person">Person</option>
+              <option value="package">Package</option>
+              <option value="vehicle">Vehicle</option>
+              <option value="pet">Pet</option>
+            </select>
+            <select id="filterFace" aria-label="Filter by familiar face">
+              <option value="">All people</option>
+            </select>
+            <button class="btn btn-secondary" id="btnRefreshEvents" type="button">Refresh</button>
+          </div>
+        </header>
+        <div class="event-list" id="eventList"></div>
+      </section>
+
+      <!-- FAMILIAR FACES VIEW -->
+      <section class="view" id="view-faces">
+        <header class="view-header">
+          <div>
+            <h1>Familiar faces</h1>
+            <p class="subtitle">Local face recognition stored strictly on your own disk</p>
+          </div>
+          <button class="btn btn-primary" id="btnOpenEnrollModal" type="button">Enroll person</button>
+        </header>
+        <div class="face-grid" id="faceGrid"></div>
+      </section>
+
+      <!-- STORAGE VIEW -->
+      <section class="view" id="view-storage">
+        <header class="view-header">
+          <div>
+            <h1>Storage &amp; recordings</h1>
+            <p class="subtitle">Central 24/7 segments, event clips, and automatic retention</p>
+          </div>
+          <button class="btn btn-secondary" id="btnRunCleanup" type="button">Run cleanup now</button>
+        </header>
+
+        <div class="storage-overview" id="storageOverview"></div>
+
+        <form class="panel form-inline" id="storageSettingsForm">
+          <div class="field">
+            <label for="inputMaxGb">Storage quota (GB)</label>
+            <input type="number" id="inputMaxGb" min="1" max="100000" step="1" required />
+          </div>
+          <div class="field">
+            <label for="inputRetentionDays">Retention (days)</label>
+            <input type="number" id="inputRetentionDays" min="1" max="3650" step="1" required />
+          </div>
+          <button class="btn btn-primary" type="submit">Save policy</button>
+        </form>
+
+        <div class="panel">
+          <div class="panel-header">
+            <h2>Saved video files</h2>
+            <select id="filterRecordingCamera" aria-label="Filter recordings by camera">
+              <option value="">All cameras</option>
+            </select>
+          </div>
+          <div class="table-wrap">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Camera</th>
+                  <th>Type</th>
+                  <th>Recorded</th>
+                  <th>Size</th>
+                  <th>Playback</th>
+                </tr>
+              </thead>
+              <tbody id="recordingsTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS VIEW -->
+      <section class="view" id="view-settings">
+        <header class="view-header">
+          <div>
+            <h1>Settings &amp; Eufy bridge</h1>
+            <p class="subtitle">Discover Eufy serials, verify login, and configure push alerts</p>
+          </div>
+        </header>
+
+        <div class="settings-grid">
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Eufy P2P bridge</h2>
+              <button class="btn btn-secondary" id="btnDiscoverEufy" type="button">Discover devices</button>
+            </div>
+            <p class="muted">Used for your two Video Doorbell C30 units (rings, motion, P2P clip capture) and Pan &amp; Tilt steering.</p>
+
+            <div id="eufyAuthBox" class="auth-box is-hidden">
+              <h3 id="eufyAuthHeading">Verification required</h3>
+              <img id="eufyCaptchaImg" class="captcha-img is-hidden" alt="Eufy login verification image" />
+              <form id="eufyAuthForm" class="form-inline">
+                <input type="text" id="eufyAuthCode" placeholder="Enter code" required />
+                <button class="btn btn-primary" type="submit">Submit</button>
+              </form>
+            </div>
+
+            <div id="discoveredDevicesList" class="discovered-list"></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-header">
+              <h2>Push notifications</h2>
+              <button class="btn btn-secondary" id="btnTestNotify" type="button">Send test</button>
+            </div>
+            <p class="muted">Receive snapshot alerts on your phone via ntfy, Telegram, Discord, or a webhook.</p>
+            <form id="notifyForm" class="stack-form">
+              <div class="field">
+                <label for="ntfyUrl">ntfy server URL</label>
+                <input type="url" id="ntfyUrl" placeholder="https://ntfy.sh" />
+              </div>
+              <div class="field">
+                <label for="ntfyTopic">ntfy topic</label>
+                <input type="text" id="ntfyTopic" placeholder="my-private-openbase-alerts" />
+              </div>
+              <div class="field">
+                <label for="ntfyToken">ntfy access token (optional)</label>
+                <input type="password" id="ntfyToken" placeholder="Leave blank to keep existing" />
+              </div>
+              <div class="field">
+                <label for="discordWebhook">Discord webhook URL</label>
+                <input type="url" id="discordWebhook" placeholder="https://discord.com/api/webhooks/..." />
+              </div>
+              <div class="field">
+                <label for="telegramToken">Telegram bot token</label>
+                <input type="password" id="telegramToken" placeholder="Leave blank to keep existing" />
+              </div>
+              <div class="field">
+                <label for="telegramChat">Telegram chat ID</label>
+                <input type="text" id="telegramChat" placeholder="123456789" />
+              </div>
+              <div class="field">
+                <label for="alertCooldown">Cooldown between alerts per camera (seconds)</label>
+                <input type="number" id="alertCooldown" min="0" max="3600" value="30" />
+              </div>
+              <button class="btn btn-primary" type="submit">Save notifications</button>
+            </form>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- CAMERA MODAL -->
+  <dialog class="modal" id="cameraModal">
+    <form class="modal-card" id="cameraForm">
+      <div class="modal-header">
+        <h2 id="cameraModalTitle">Configure camera</h2>
+        <button class="icon-btn" type="button" data-close-modal="cameraModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body stack-form">
+        <input type="hidden" id="camIsEdit" value="false" />
+        <div class="form-row">
+          <div class="field">
+            <label for="camId">Camera ID</label>
+            <input type="text" id="camId" required pattern="[a-zA-Z0-9_-]+" placeholder="front_doorbell" />
+          </div>
+          <div class="field">
+            <label for="camName">Display name</label>
+            <input type="text" id="camName" required placeholder="Front Doorbell C30" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="camModel">Model</label>
+            <input type="text" id="camModel" value="Video Doorbell C30" />
+          </div>
+          <div class="field">
+            <label for="camSourceType">Connection mode</label>
+            <select id="camSourceType">
+              <option value="rtsp">Wired RTSP (24/7 recording)</option>
+              <option value="eufy_p2p">Eufy P2P (Battery / Doorbell C30)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="camRtspUrl">RTSP URL (for wired Indoor Cam 2K / Pan &amp; Tilt 2K)</label>
+          <input type="text" id="camRtspUrl" placeholder="rtsp://user:pass@192.168.1.50/live0" />
+        </div>
+        <div class="field">
+          <label for="camEufySerial">Eufy serial number (required for C30 doorbells &amp; PTZ steering)</label>
+          <input type="text" id="camEufySerial" placeholder="e.g. T8224P0024123456" />
+        </div>
+        <div class="form-row">
+          <div class="field">
+            <label for="camClipSeconds">Event clip duration (seconds)</label>
+            <input type="number" id="camClipSeconds" min="5" max="180" value="30" />
+          </div>
+        </div>
+        <div class="checkbox-row">
+          <label class="checkbox"><input type="checkbox" id="camRecord247" /> 24/7 continuous recording</label>
+          <label class="checkbox"><input type="checkbox" id="camAiEnabled" checked /> Local AI detection</label>
+          <label class="checkbox"><input type="checkbox" id="camFaceRec" checked /> Familiar faces</label>
+          <label class="checkbox"><input type="checkbox" id="camPtz" /> Pan &amp; Tilt controls</label>
+          <label class="checkbox"><input type="checkbox" id="camEnabled" checked /> Enabled</label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-danger is-hidden" type="button" id="btnDeleteCamera">Delete</button>
+        <div class="spacer"></div>
+        <button class="btn btn-secondary" type="button" data-close-modal="cameraModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save camera</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- ENROLL FACE MODAL -->
+  <dialog class="modal" id="enrollModal">
+    <form class="modal-card" id="enrollForm">
+      <div class="modal-header">
+        <h2 id="enrollModalTitle">Enroll familiar face</h2>
+        <button class="icon-btn" type="button" data-close-modal="enrollModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body stack-form">
+        <input type="hidden" id="enrollFaceId" value="" />
+        <input type="hidden" id="enrollEventId" value="" />
+        <div class="field">
+          <label for="enrollName">Person's name</label>
+          <input type="text" id="enrollName" required placeholder="e.g. Sarah" />
+        </div>
+        <div class="field" id="enrollNotesWrap">
+          <label for="enrollNotes">Notes (optional)</label>
+          <input type="text" id="enrollNotes" placeholder="Family, neighbor, courier" />
+        </div>
+        <div class="field" id="enrollPhotoWrap">
+          <label for="enrollPhoto">Clear front-facing photo (JPG/PNG)</label>
+          <input type="file" id="enrollPhoto" accept="image/*" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-secondary" type="button" data-close-modal="enrollModal">Cancel</button>
+        <button class="btn btn-primary" type="submit">Save face</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- VIDEO PLAYER MODAL -->
+  <dialog class="modal modal-wide" id="playerModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="playerModalTitle">Recording playback</h2>
+        <button class="icon-btn" type="button" data-close-modal="playerModal" aria-label="Close">✕</button>
+      </div>
+      <div class="modal-body">
+        <video id="playerVideo" class="modal-video" controls playsinline autoplay></video>
+        <img id="playerImage" class="modal-image is-hidden" alt="Event snapshot" />
+        <p class="muted" id="playerMeta"></p>
+      </div>
+    </div>
+  </dialog>
+
+  <div class="toast-region" id="toastRegion" aria-live="polite"></div>
+</body>
+</html>

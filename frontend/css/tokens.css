@@ -1,0 +1,47 @@
+/* OpenBase Design System Tokens */
+:root {
+  --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --bg-canvas: #0d1015;
+  --bg-surface: #141922;
+  --bg-surface-hover: #1b2230;
+  --bg-elevated: #1c2432;
+  --bg-input: #0f131b;
+  --bg-overlay: rgba(8, 10, 14, 0.78);
+
+  --border-subtle: #232c3b;
+  --border-strong: #324056;
+
+  --text-primary: #eef2f7;
+  --text-secondary: #9aa6b8;
+  --text-muted: #6f7c91;
+
+  --accent-primary: #14b8a6;
+  --accent-primary-hover: #0d9488;
+  --accent-primary-soft: rgba(20, 184, 166, 0.14);
+
+  --status-live: #22c55e;
+  --status-live-soft: rgba(34, 197, 94, 0.14);
+  --status-warn: #f59e0b;
+  --status-warn-soft: rgba(245, 158, 11, 0.15);
+  --status-danger: #ef4444;
+  --status-danger-soft: rgba(239, 68, 68, 0.15);
+  --status-info: #38bdf8;
+  --status-info-soft: rgba(56, 189, 248, 0.14);
+
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --sidebar-width: 236px;
+  --content-max: 1440px;
+}
