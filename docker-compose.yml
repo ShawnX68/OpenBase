@@ -11,7 +11,7 @@ services:
       TRUSTED_DEVICE_NAME: ${EUFY_TRUSTED_DEVICE_NAME:-OpenBase}
       EVENT_DURATION_SECONDS: "15"
     volumes:
-      - ./data/eufy-ws:/data
+      - openbase_eufy_ws:/data
     ports:
       - "${EUFY_WS_PORT:-3000}:3000"
     networks:
@@ -55,11 +55,17 @@ services:
       OPENBASE_ALERT_COOLDOWN_SECONDS: "${ALERT_COOLDOWN_SECONDS:-30}"
       TZ: "${TZ:-UTC}"
     volumes:
-      - ./config:/app/config
-      - ${OPENBASE_STORAGE_PATH:-./data}:/app/data
-      - ./models:/app/models
+      - openbase_config:/app/config
+      - ${OPENBASE_STORAGE_PATH:-openbase_data}:/app/data
+      - openbase_models:/app/models
     networks:
       - openbase-net
+
+volumes:
+  openbase_config:
+  openbase_data:
+  openbase_models:
+  openbase_eufy_ws:
 
 networks:
   openbase-net:

@@ -94,11 +94,8 @@ def create_app(
 
 
 def _resolve_frontend_dir() -> Optional[Path]:
-    candidates = [
-        Path("/app/frontend"),
-        Path(__file__).resolve().parents[2] / "frontend",
-        Path(__file__).resolve().parents[3] / "frontend",
-    ]
+    here = Path(__file__).resolve()
+    candidates = [Path("/app/frontend"), *(parent / "frontend" for parent in here.parents)]
     for path in candidates:
         if (path / "index.html").exists():
             return path
