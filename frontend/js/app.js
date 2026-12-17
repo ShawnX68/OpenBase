@@ -641,31 +641,47 @@ async function refreshEufyDiscovery() {
       return;
     }
     container.innerHTML = data.devices
-      .map(
-        (d) => `
+      .map((d) => {
+        const boundCam = state.cameras.find((c) => c.eufy_serial === d.serialNumber);
+        const boundBadge = boundCam
+          ? `<span class="pill pill-live">Bound to ${esc(boundCam.name)}</span>`
+          : `<span class="pill pill-warn">Unbound</span>`;
+        const optionsHtml =
+          `<option value="">Select camera...</option>` +
+          state.cameras
+            .map(
+              (c) =>
+                `<option value="${esc(c.id)}" ${boundCam && boundCam.id === c.id ? "selected" : ""}>${esc(c.name)}</option>`
+            )
+            .join("");
+        return `
         <div class="discovered-item">
           <div>
-            <strong>${esc(d.name || d.serialNumber)}</strong>
+            <strong>${esc(d.name || d.serialNumber)}</strong> ${boundBadge}
             <div class="mono">${esc(d.serialNumber)} · ${esc(d.model || "")}</div>
           </div>
           <div class="header-actions">
             <select data-bind-select="${esc(d.serialNumber)}" aria-label="Choose OpenBase camera to bind">
-              ${state.cameras.map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("")}
+              ${optionsHtml}
             </select>
-            <button class="btn btn-primary btn-sm" data-bind-serial="${esc(d.serialNumber)}" type="button">Bind</button>
+            <button class="btn ${boundCam ? "btn-secondary" : "btn-primary"} btn-sm" data-bind-serial="${esc(d.serialNumber)}" type="button">${boundCam ? "Update" : "Bind"}</button>
           </div>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
 
     $$("[data-bind-serial]").forEach((btn) =>
       btn.addEventListener("click", async () => {
         const serial = btn.dataset.bindSerial;
         const select = document.querySelector(`[data-bind-select="${CSS.escape(serial)}"]`);
-        if (!select || !select.value) return;
+        if (!select || !select.value) {
+          toast("Select a camera from the dropdown first", "warn");
+          return;
+        }
         await api.updateCamera(select.value, { eufy_serial: serial });
         toast(`Bound ${serial} to ${select.options[select.selectedIndex].text}`);
         await loadCameras();
+        await refreshEufyDiscovery();
       })
     );
   } catch (err) {
