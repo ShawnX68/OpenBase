@@ -299,6 +299,16 @@
           <label class="checkbox"><input type="checkbox" id="camPtz" /> Pan &amp; Tilt controls</label>
           <label class="checkbox"><input type="checkbox" id="camEnabled" checked /> Enabled</label>
         </div>
+        <div class="field">
+          <label>Detect &amp; alert on</label>
+          <div class="checkbox-row">
+            <label class="checkbox"><input type="checkbox" name="camNotifyOn" value="person" checked /> Person</label>
+            <label class="checkbox"><input type="checkbox" name="camNotifyOn" value="vehicle" /> Vehicle (moving)</label>
+            <label class="checkbox"><input type="checkbox" name="camNotifyOn" value="pet" checked /> Pet</label>
+            <label class="checkbox"><input type="checkbox" name="camNotifyOn" value="package" /> Package</label>
+            <label class="checkbox"><input type="checkbox" name="camNotifyOn" value="ring" /> Doorbell ring</label>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-danger is-hidden" type="button" id="btnDeleteCamera">Delete</button>

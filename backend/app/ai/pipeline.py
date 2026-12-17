@@ -15,7 +15,7 @@ from ..database import Database
 from ..models import DetectionBox, FaceMatch
 from .detector import ObjectDetector
 from .faces import FaceEngine
-from .motion import MotionPreFilter
+from .motion import MotionPreFilter, StationaryObjectTracker, box_motion_ratio
 
 logger = logging.getLogger("openbase.ai.pipeline")
 
@@ -94,6 +94,7 @@ class AIPipeline:
         self.on_request_rtsp_clip = on_request_rtsp_clip
 
         self.motion = MotionPreFilter()
+        self.stationary = StationaryObjectTracker()
         self.detector = ObjectDetector(
             models_dir=settings.models_dir,
             confidence_threshold=settings.ai_confidence,
@@ -170,6 +171,7 @@ class AIPipeline:
         jpeg_bytes: bytes,
         force_ai: bool,
         run_faces: bool,
+        allowed_labels: Optional[set[str]] = None,
     ) -> Tuple[Optional[np.ndarray], bool, List[DetectionBox], List[FaceMatch]]:
         arr = np.frombuffer(jpeg_bytes, dtype=np.uint8)
         frame = cv2.imdecode(arr, cv2.IMREAD_COLOR)
@@ -177,12 +179,34 @@ class AIPipeline:
             return None, False, [], []
 
         has_motion = True
+        motion_mask = None
         if not force_ai:
-            has_motion, _ = self.motion.check_motion(camera_id, frame)
+            has_motion, _, motion_mask = self.motion.check_motion_mask(camera_id, frame)
             if not has_motion:
                 return None, False, [], []
 
-        detections = self.detector.detect(frame) if self.detector.is_ready else []
+        raw_detections = self.detector.detect(frame) if self.detector.is_ready else []
+
+        # Filter out disabled object classes and stationary/parked objects on continuous RTSP streams
+        detections: List[DetectionBox] = []
+        for det in raw_detections:
+            if allowed_labels is not None and det.label not in allowed_labels:
+                continue
+            if not force_ai and motion_mask is not None:
+                # Require actual movement inside the object's bounding box (ignores parked cars
+                # when a tree shadow, bug, or person moves elsewhere in the frame)
+                min_overlap = 0.03 if det.label == "vehicle" else 0.015
+                if box_motion_ratio(motion_mask, frame.shape, det.bbox) < min_overlap:
+                    # Still register parked vehicles/packages so later cloud shadows over them are ignored
+                    if det.label in ("vehicle", "package"):
+                        self.stationary.is_stationary(camera_id, det.label, det.bbox)
+                    continue
+                if det.label in ("vehicle", "package") and self.stationary.is_stationary(
+                    camera_id, det.label, det.bbox
+                ):
+                    continue
+            detections.append(det)
+
         face_matches: List[FaceMatch] = []
 
         # Run face recognition only when a person is present (or on forced doorbell frame) to save Pi 4B CPU
@@ -200,8 +224,10 @@ class AIPipeline:
             return
 
         run_faces = bool(self.settings.face_recognition_enabled and cam.get("face_recognition", True))
+        notify_on = cam.get("notify_on")
+        allowed_labels = set(notify_on) if (not force_ai and isinstance(notify_on, list) and len(notify_on) > 0) else None
         frame, has_motion, detections, face_matches = await asyncio.to_thread(
-            self._run_inference_sync, camera_id, jpeg_bytes, force_ai, run_faces
+            self._run_inference_sync, camera_id, jpeg_bytes, force_ai, run_faces, allowed_labels
         )
         if frame is None or not has_motion:
             return

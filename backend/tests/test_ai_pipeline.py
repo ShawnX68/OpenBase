@@ -5,7 +5,7 @@ from pathlib import Path
 import numpy as np
 
 from app.ai.faces import FaceEngine
-from app.ai.motion import MotionPreFilter
+from app.ai.motion import MotionPreFilter, StationaryObjectTracker, box_motion_ratio, compute_iou
 from app.ai.pipeline import build_event_summary, draw_annotations
 from app.models import DetectionBox, FaceMatch
 
@@ -70,3 +70,23 @@ def test_event_summary_and_annotations():
     )
     assert out.shape == frame.shape
     assert out.sum() > 0
+
+
+def test_parked_car_suppressed_by_motion_overlap_and_stationary_tracker():
+    # Motion happens only on the left half; parked car is on the right half
+    mask = np.zeros((180, 320), dtype=np.uint8)
+    mask[40:140, 10:80] = 255  # moving person on left
+
+    parked_car_box = [400, 100, 620, 320]   # right side of 640x360 frame
+    moving_person_box = [20, 80, 160, 280]  # left side of 640x360 frame
+
+    assert box_motion_ratio(mask, (360, 640, 3), parked_car_box) == 0.0
+    assert box_motion_ratio(mask, (360, 640, 3), moving_person_box) > 0.5
+
+    # Stationary IoU tracker allows a car's first arrival, then suppresses parked repeats
+    tracker = StationaryObjectTracker(iou_threshold=0.70, memory_seconds=600.0)
+    assert compute_iou([400, 100, 620, 320], [404, 102, 618, 322]) > 0.9
+    assert tracker.is_stationary("carport_cam", "vehicle", [400, 100, 620, 320], now=100.0) is False
+    assert tracker.is_stationary("carport_cam", "vehicle", [404, 102, 618, 322], now=130.0) is True
+    # A new car pulling into a different spot still triggers
+    assert tracker.is_stationary("carport_cam", "vehicle", [40, 110, 240, 300], now=150.0) is False

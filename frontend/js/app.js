@@ -355,6 +355,10 @@ function openCameraModal(cam = null) {
   $("#camFaceRec").checked = cam ? Boolean(cam.face_recognition) : true;
   $("#camPtz").checked = cam ? Boolean(cam.ptz_capable) : false;
   $("#camEnabled").checked = cam ? Boolean(cam.enabled) : true;
+  const activeTypes = new Set(cam && Array.isArray(cam.notify_on) ? cam.notify_on : ["person", "pet"]);
+  $$('input[name="camNotifyOn"]').forEach((cb) => {
+    cb.checked = activeTypes.has(cb.value);
+  });
   $("#btnDeleteCamera").classList.toggle("is-hidden", !cam);
   $("#cameraModal").showModal();
 }
@@ -722,6 +726,7 @@ function init() {
       face_recognition: $("#camFaceRec").checked,
       ptz_capable: $("#camPtz").checked,
       enabled: $("#camEnabled").checked,
+      notify_on: $$('input[name="camNotifyOn"]:checked').map((cb) => cb.value),
     };
     try {
       if (isEdit) {
