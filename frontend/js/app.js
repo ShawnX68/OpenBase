@@ -164,6 +164,7 @@ function statusPillHtml(cam) {
   const s = cam.status || "idle";
   if (s === "recording") return `<span class="pill pill-live">REC 24/7</span>`;
   if (s === "streaming" || s === "online") return `<span class="pill pill-live">Live</span>`;
+  if (s === "waking") return `<span class="pill pill-warn">Waking...</span>`;
   if (s === "standby") return `<span class="pill pill-info">Standby</span>`;
   if (s === "unconfigured") return `<span class="pill pill-warn">Setup needed</span>`;
   return `<span class="pill pill-danger">${esc(s)}</span>`;
@@ -214,7 +215,9 @@ function renderCameras() {
                    ? "Click Configure to bind your Doorbell C30 serial number"
                    : "Click Configure to add your Eufy RTSP URL"
                  : isP2P
-                 ? "Doorbell asleep to preserve battery. Click Live View to wake."
+                 ? cam.status === "waking"
+                   ? "Connecting to doorbell P2P stream..."
+                   : "Doorbell asleep to preserve battery. Click Live View to wake."
                  : "Waiting for camera stream..."
              }</span>
            </div>`;
@@ -229,8 +232,8 @@ function renderCameras() {
         : "";
 
       const wakeButton = isP2P
-        ? cam.status === "streaming"
-          ? `<button class="btn btn-secondary btn-sm" data-sleep="${esc(cam.id)}" type="button">Sleep</button>`
+        ? ["streaming", "waking"].includes(cam.status)
+          ? `<button class="btn btn-secondary btn-sm" data-sleep="${esc(cam.id)}" type="button">${cam.status === "waking" ? "Cancel" : "Sleep"}</button>`
           : `<button class="btn btn-primary btn-sm" data-wake="${esc(cam.id)}" type="button">Live view</button>`
         : "";
 
@@ -283,12 +286,23 @@ function renderCameras() {
   );
   $$("[data-wake]").forEach((btn) =>
     btn.addEventListener("click", async () => {
+      const camId = btn.dataset.wake;
       btn.disabled = true;
       btn.textContent = "Waking...";
       try {
-        await api.startLive(btn.dataset.wake, 60);
-        toast("Waking C30 doorbell P2P stream...");
-        setTimeout(loadCameras, 2500);
+        await api.startLive(camId, 60);
+        toast("Waking doorbell P2P stream...");
+        await loadCameras();
+        // Poll until HLS stream starts or watchdog reverts to standby
+        let attempts = 0;
+        const poll = setInterval(async () => {
+          attempts += 1;
+          await loadCameras();
+          const c = state.cameras.find((x) => x.id === camId);
+          if (!c || c.status === "streaming" || c.status === "standby" || attempts >= 8) {
+            clearInterval(poll);
+          }
+        }, 1800);
       } catch (err) {
         toast(err.message, "danger");
         btn.disabled = false;
@@ -814,6 +828,9 @@ function init() {
       if (state.view === "events") loadEvents();
     } else if (msg.type === "event_updated" && state.view === "events") {
       loadEvents();
+    } else if (msg.type === "stream_error") {
+      toast(msg.message || "Camera stream failed to connect", "warn");
+      if (state.view === "cameras") loadCameras();
     }
   });
 

@@ -47,6 +47,7 @@ class OpenBaseRuntime:
             on_p2p_frame=self._handle_p2p_frame,
             on_clip_saved=self._handle_p2p_clip_saved,
         )
+        self.eufy.on_stream_error = self._handle_stream_error
 
         self._ws_clients: Set[WebSocket] = set()
 
@@ -94,6 +95,9 @@ class OpenBaseRuntime:
     async def _handle_p2p_frame(self, camera_id: str, jpeg: bytes) -> None:
         # Doorbell frames are already triggered by Eufy motion/ring, so bypass motion pre-filter
         await self.ai.enqueue_frame(camera_id, jpeg, force_ai=True)
+
+    async def _handle_stream_error(self, camera_id: str, message: str) -> None:
+        await self.broadcast_ws({"type": "stream_error", "camera_id": camera_id, "message": message})
 
     async def _handle_eufy_trigger(self, payload: Dict[str, Any]) -> None:
         cam = payload["camera"]

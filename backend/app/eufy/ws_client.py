@@ -95,6 +95,8 @@ class EufyBridgeClient:
         self._active_event_ids: Dict[str, str] = {}
         self._last_snapshots: Dict[str, bytes] = {}
         self._last_seen: Dict[str, str] = {}
+        self._watchdog_tasks: Dict[str, asyncio.Task] = {}
+        self.on_stream_error: Optional[Callable[[str, str], Awaitable[None]]] = None
 
         self._ws: Any = None
         self._pending: Dict[str, asyncio.Future] = {}
@@ -323,7 +325,7 @@ class EufyBridgeClient:
                 await self._finish_p2p_session(serial, send_stop_cmd=False)
             return
 
-        # 3. Device property updates (battery, name, ringing flag, etc.)
+        # 3. Device property updates (battery, name, ringing flag, push snapshots, etc.)
         if ev_name == "property changed":
             prop_name = event.get("name")
             prop_val = event.get("value")
@@ -331,6 +333,10 @@ class EufyBridgeClient:
                 self.discovered_devices[serial][prop_name] = prop_val
             if prop_name == "ringing" and prop_val is True:
                 await self._handle_trigger_event(serial, "ring", event)
+            elif prop_name == "picture" and isinstance(prop_val, dict):
+                raw_img = decode_ws_buffer(prop_val.get("data"))
+                if raw_img and len(raw_img) > 500:
+                    await self._ingest_push_snapshot(serial, raw_img)
             return
 
         # 4. Security trigger events (ring, motion, person, pet, vehicle, package)
@@ -418,7 +424,44 @@ class EufyBridgeClient:
                 return False
 
         self._schedule_auto_stop(serial, duration_seconds)
+        self._schedule_stream_watchdog(serial, camera_id, timeout_seconds=12)
         return True
+
+    async def _ingest_push_snapshot(self, serial: str, jpeg: bytes) -> None:
+        """Process a push-notification snapshot image (works even when C30 WebRTC live P2P is unavailable)."""
+        self._last_snapshots[serial] = jpeg
+        cam = await self.db.get_camera_by_serial(serial)
+        if cam and self.on_p2p_frame:
+            try:
+                await self.on_p2p_frame(cam["id"], jpeg)
+            except Exception as exc:
+                logger.debug("Push snapshot AI callback failed for %s: %s", serial, exc)
+
+    def _schedule_stream_watchdog(self, serial: str, camera_id: str, timeout_seconds: int = 12) -> None:
+        old = self._watchdog_tasks.pop(serial, None)
+        if old:
+            old.cancel()
+
+        async def _watch() -> None:
+            try:
+                await asyncio.sleep(timeout_seconds)
+                rec = self._recorders.get(serial)
+                if rec and rec.active and rec.bytes_received == 0:
+                    logger.warning(
+                        "No P2P video received from %s within %ds (device may use Eufy WebRTC instead of legacy P2P)",
+                        serial,
+                        timeout_seconds,
+                    )
+                    await self._finish_p2p_session(serial, send_stop_cmd=True)
+                    if self.on_stream_error:
+                        await self.on_stream_error(
+                            camera_id,
+                            "Doorbell did not respond to legacy P2P live view (C30 firmware 3.5+ uses Eufy WebRTC; push alerts & snapshots still work).",
+                        )
+            except asyncio.CancelledError:
+                pass
+
+        self._watchdog_tasks[serial] = asyncio.create_task(_watch())
 
     def _schedule_auto_stop(self, serial: str, seconds: int) -> None:
         old = self._stop_timers.pop(serial, None)
@@ -441,6 +484,9 @@ class EufyBridgeClient:
         timer = self._stop_timers.pop(serial, None)
         if timer:
             timer.cancel()
+        watchdog = self._watchdog_tasks.pop(serial, None)
+        if watchdog:
+            watchdog.cancel()
 
         recorder = self._recorders.pop(serial, None)
         event_id = self._active_event_ids.pop(serial, None)
@@ -490,8 +536,13 @@ class EufyBridgeClient:
 
     def get_device_runtime(self, serial: str) -> Dict[str, Any]:
         info = self.discovered_devices.get(serial, {})
-        streaming = serial in self._recorders and self._recorders[serial].active
-        status = "streaming" if streaming else ("standby" if serial in self.discovered_devices else "unconfigured")
+        rec = self._recorders.get(serial)
+        if rec and rec.active:
+            status = "streaming" if rec.bytes_received > 0 else "waking"
+        elif serial in self.discovered_devices:
+            status = "standby"
+        else:
+            status = "unconfigured"
         return {
             "status": status,
             "battery": info.get("battery"),
