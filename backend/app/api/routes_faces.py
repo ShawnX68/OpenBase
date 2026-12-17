@@ -109,7 +109,9 @@ async def enroll_face_from_event(
     if not ev or not ev.get("snapshot_file"):
         raise HTTPException(status_code=404, detail="Event snapshot not found")
 
-    snap_path = rt.settings.data_dir / ev["snapshot_file"]
+    meta = ev.get("metadata") or {}
+    raw_rel = meta.get("raw_snapshot_file")
+    snap_path = (rt.settings.data_dir / raw_rel) if raw_rel and (rt.settings.data_dir / raw_rel).exists() else (rt.settings.data_dir / ev["snapshot_file"])
     if not snap_path.exists():
         raise HTTPException(status_code=404, detail="Snapshot file missing on disk")
 
@@ -120,7 +122,12 @@ async def enroll_face_from_event(
     if not rt.ai.faces.is_ready:
         raise HTTPException(status_code=503, detail="Face recognition ONNX models are not loaded yet")
 
-    extracted = await asyncio.to_thread(rt.ai.faces.extract_primary_face, img)
+    person_bboxes = [
+        d.get("bbox", [])
+        for d in (meta.get("detections") or [])
+        if isinstance(d, dict) and d.get("label") == "person" and len(d.get("bbox", [])) == 4
+    ]
+    extracted = await asyncio.to_thread(rt.ai.faces.extract_primary_face, img, person_bboxes or None)
     if extracted is None:
         raise HTTPException(status_code=422, detail="No clear face found in that event snapshot")
 

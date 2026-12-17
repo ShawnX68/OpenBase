@@ -57,8 +57,8 @@ async def delete_event(event_id: str, request: Request) -> Dict[str, Any]:
     if not ev:
         raise HTTPException(status_code=404, detail="Event not found")
 
-    for rel_key in ("snapshot_file", "clip_file"):
-        rel = ev.get(rel_key)
+    meta = ev.get("metadata") or {}
+    for rel in (ev.get("snapshot_file"), ev.get("clip_file"), meta.get("raw_snapshot_file")):
         if rel:
             fpath = rt.settings.data_dir / rel
             fpath.unlink(missing_ok=True)

@@ -135,14 +135,16 @@ class RTSPCameraWorker:
         )
 
         # Output 3: Low-FPS scaled MJPEG pipe for snapshots + local AI detection
+        # Use 960px wide on laptop/server for sharper faces; 640px on Raspberry Pi 4B
+        ai_width = 640 if self.settings.hardware_profile == "pi4b" else 960
         cmd.extend(
             [
                 "-map",
                 "0:v:0",
                 "-vf",
-                f"fps={ai_fps},scale=640:-2",
+                f"fps={ai_fps},scale={ai_width}:-2",
                 "-q:v",
-                "5",
+                "4",
                 "-f",
                 "image2pipe",
                 "-vcodec",

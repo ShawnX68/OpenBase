@@ -210,11 +210,10 @@ class AIPipeline:
         face_matches: List[FaceMatch] = []
 
         # Run face recognition only when a person is present (or on forced doorbell frame) to save Pi 4B CPU
-        should_check_faces = run_faces and self.faces.is_ready and (
-            force_ai or any(d.label == "person" for d in detections)
-        )
+        person_bboxes = [d.bbox for d in detections if d.label == "person" and len(d.bbox) == 4]
+        should_check_faces = run_faces and self.faces.is_ready and (force_ai or bool(person_bboxes))
         if should_check_faces:
-            face_matches = self.faces.recognize(frame)
+            face_matches = self.faces.recognize(frame, person_bboxes=person_bboxes or None)
 
         return frame, has_motion, detections, face_matches
 
@@ -263,9 +262,12 @@ class AIPipeline:
 
         event_id = uuid.uuid4().hex[:16]
         snap_name = f"{camera_id}_{event_id}.jpg"
+        raw_snap_name = f"{camera_id}_{event_id}_raw.jpg"
         snap_path = self.settings.snapshots_dir / snap_name
+        raw_snap_path = self.settings.snapshots_dir / raw_snap_name
         annotated = draw_annotations(frame, detections, face_matches)
         await asyncio.to_thread(cv2.imwrite, str(snap_path), annotated, [cv2.IMWRITE_JPEG_QUALITY, 86])
+        await asyncio.to_thread(cv2.imwrite, str(raw_snap_path), frame, [cv2.IMWRITE_JPEG_QUALITY, 90])
 
         summary = build_event_summary(cam["name"], primary_type, labels, face_name)
         created = await self.db.create_event(
@@ -282,6 +284,7 @@ class AIPipeline:
                 "snapshot_file": f"snapshots/{snap_name}",
                 "source": "rtsp_ai",
                 "metadata": {
+                    "raw_snapshot_file": f"snapshots/{raw_snap_name}",
                     "detections": [d.model_dump() for d in detections],
                     "faces": [f.model_dump() for f in face_matches],
                 },
