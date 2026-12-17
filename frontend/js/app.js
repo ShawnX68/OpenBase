@@ -319,10 +319,17 @@ function renderCameras() {
   );
   $$("[data-ptz]").forEach((btn) =>
     btn.addEventListener("click", async () => {
+      const dir = btn.dataset.dir;
+      btn.disabled = true;
       try {
-        await api.sendPTZ(btn.dataset.ptz, btn.dataset.dir);
+        await api.sendPTZ(btn.dataset.ptz, dir);
+        toast(`Sent pan/tilt: ${dir} (live feed updates in ~2-3s)`);
       } catch (err) {
         toast(err.message, "warn");
+      } finally {
+        setTimeout(() => {
+          btn.disabled = false;
+        }, 500);
       }
     })
   );
@@ -330,7 +337,13 @@ function renderCameras() {
 
 function attachHls(videoEl, camId, url) {
   if (window.Hls && window.Hls.isSupported()) {
-    const hls = new window.Hls({ lowLatencyMode: true, backBufferLength: 10 });
+    const hls = new window.Hls({
+      lowLatencyMode: true,
+      liveSyncDurationCount: 1,
+      liveMaxLatencyDurationCount: 3,
+      maxLiveSyncPlaybackRate: 1.5,
+      backBufferLength: 6,
+    });
     hls.loadSource(url);
     hls.attachMedia(videoEl);
     state.hlsInstances.set(camId, hls);
