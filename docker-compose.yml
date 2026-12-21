@@ -58,7 +58,7 @@ services:
       OPENBASE_ALERT_COOLDOWN_SECONDS: "${ALERT_COOLDOWN_SECONDS:-30}"
       TZ: "${TZ:-UTC}"
     volumes:
-      - openbase_config:/app/config
+      - ${OPENBASE_CONFIG_PATH:-./config}:/app/config
       - ${OPENBASE_STORAGE_PATH:-openbase_data}:/app/data
       - openbase_models:/app/models
     networks:
