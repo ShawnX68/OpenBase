@@ -4,7 +4,7 @@
 
 services:
   eufy-security-ws:
-    mem_limit: 256m
+    mem_limit: 384m
 
   openbase:
     environment:

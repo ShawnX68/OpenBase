@@ -25,9 +25,9 @@ class Settings(BaseSettings):
     # Hardware profile: "laptop" or "pi4b"
     hardware_profile: str = "laptop"
 
-    # Eufy WebSocket bridge (bropat/eufy-security-ws)
+    # Eufy SDK bridge (mega-yfue/ha-eufy-sdk-bridge)
     eufy_enabled: bool = True
-    eufy_ws_url: str = "ws://eufy-security-ws:3000"
+    eufy_ws_url: str = "ws://eufy-security-ws:3000/ws"
     eufy_poll_interval_seconds: int = 900  # 15 min cloud-only refresh (battery, online status)
 
     # Storage & recording

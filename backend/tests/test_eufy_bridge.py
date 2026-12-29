@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
 
 from app.config import Settings
 from app.database import Database
-from app.eufy.ws_client import EufyBridgeClient, decode_ws_buffer
+from app.eufy.p2p_recorder import detect_annexb_codec
+from app.eufy.ws_client import EufyBridgeClient, decode_ws_buffer, normalize_bridge_urls
 
 
 def test_decode_ws_buffer_variants():
@@ -16,8 +18,32 @@ def test_decode_ws_buffer_variants():
     assert decode_ws_buffer(None) is None
 
 
+def test_normalize_bridge_urls():
+    assert normalize_bridge_urls("ws://eufy-security-ws:3000") == (
+        "ws://eufy-security-ws:3000/ws",
+        "http://eufy-security-ws:3000",
+    )
+    assert normalize_bridge_urls("ws://eufy-security-ws:3000/ws") == (
+        "ws://eufy-security-ws:3000/ws",
+        "http://eufy-security-ws:3000",
+    )
+    assert normalize_bridge_urls("wss://bridge.local:3443/ws") == (
+        "wss://bridge.local:3443/ws",
+        "https://bridge.local:3443",
+    )
+
+
+def test_detect_annexb_codec():
+    h264_sps = b"\x00\x00\x00\x01\x67\x42\x00\x1f"
+    assert detect_annexb_codec(h264_sps) == "h264"
+
+    # HEVC VPS (type 32 -> 0x40 0x01) + SPS (type 33 -> 0x42 0x01)
+    hevc_vps_sps = b"\x00\x00\x00\x01\x40\x01\x0c\x01\x00\x00\x00\x01\x42\x01\x01\x01"
+    assert detect_annexb_codec(hevc_vps_sps) == "hevc"
+
+
 @pytest.mark.asyncio
-async def test_eufy_bridge_auth_discovery_and_doorbell_ring(tmp_path: Path):
+async def test_eufy_bridge_auth_discovery_ptz_and_doorbell_ring(tmp_path: Path):
     cfg = Settings(
         data_dir=tmp_path / "data",
         models_dir=tmp_path / "models",
@@ -54,57 +80,82 @@ async def test_eufy_bridge_auth_discovery_and_doorbell_ring(tmp_path: Path):
 
         client.start_p2p_stream = _fake_start_stream  # type: ignore[method-assign]
 
-        # 1. Verify interactive 2FA and CAPTCHA state transitions
-        await client.handle_message({"type": "event", "event": {"source": "driver", "event": "verify code"}})
+        # 1. Verify interactive 2FA and CAPTCHA state transitions from ha-eufy-sdk-bridge
+        await client.handle_message(
+            {"event": "hello", "schemaVersion": 1, "auth": {"state": "require_2fa", "method": "email"}}
+        )
         assert client.auth_required == "tfa"
+        assert client.driver_connected is False
 
         await client.handle_message(
             {
-                "type": "event",
-                "event": {
-                    "source": "driver",
-                    "event": "captcha request",
-                    "captchaId": "cap123",
-                    "captcha": "data:image/png;base64,AAAA",
-                },
+                "event": "auth",
+                "state": "require_captcha",
+                "image": "data:image/png;base64,AAAA",
+                "retry": False,
             }
         )
         assert client.auth_required == "captcha"
-        assert client.captcha_id == "cap123"
+        assert client.captcha_image == "data:image/png;base64,AAAA"
 
-        # 2. Driver connected clears auth prompt
-        await client.handle_message({"type": "event", "event": {"source": "driver", "event": "connected"}})
+        # 2. Ready event clears auth prompt and marks driver connected
+        await client.handle_message({"event": "ready", "schemaVersion": 1})
         assert client.driver_connected is True
         assert client.auth_required is None
 
-        # 3. Initial state ingestion discovers C30 doorbell + Pan & Tilt cam
-        client._ingest_initial_state(
-            {
-                "state": {
-                    "driver": {"connected": True},
+        # 3. devices.list response discovers C30 doorbell + Pan & Tilt cam
+        sent_commands = []
+        client.ws_connected = True
+
+        async def _fake_send(command: str, params=None, timeout: float = 20.0):
+            sent_commands.append((command, params))
+            if command == "devices.list":
+                return {
+                    "ok": True,
                     "devices": [
-                        {"serialNumber": "T8224P0011223344", "name": "Front Doorbell C30", "model": "T8224", "battery": 88},
-                        {"serialNumber": "T8410P0099887766", "name": "Living Room Pan & Tilt", "model": "T8410"},
+                        {
+                            "sn": "T8224P0011223344",
+                            "name": "Front Doorbell C30",
+                            "model": "T8224",
+                            "modelName": "Video Doorbell C30",
+                            "capabilities": ["video", "snapshot", "motion", "camera", "battery"],
+                            "state": {"battery": 100},
+                            "stream": "/stream/T8224P0011223344",
+                            "power": "battery",
+                            "online": True,
+                        },
+                        {
+                            "sn": "T8410P0099887766",
+                            "name": "Living Room Pan & Tilt",
+                            "model": "T8410",
+                            "modelName": "Indoor Cam Pan & Tilt",
+                            "capabilities": ["video", "camera", "ptz"],
+                            "state": {},
+                            "stream": "/stream/T8410P0099887766",
+                            "power": "wired",
+                            "online": True,
+                        },
                     ],
                 }
-            }
-        )
+            return {"ok": True}
+
+        client.send_command = _fake_send  # type: ignore[method-assign]
+        # Avoid background HTTP snapshot call during unit test
+        client._last_snapshots["T8224P0011223344"] = b"fakejpg"
+        client._last_snapshots["T8410P0099887766"] = b"fakejpg"
+
+        await client.refresh_devices()
         assert client.discovered_devices["T8224P0011223344"]["isDoorbell"] is True
-        assert client.discovered_devices["T8224P0011223344"]["battery"] == 88
+        assert client.discovered_devices["T8224P0011223344"]["battery"] == 100
         assert client.discovered_devices["T8410P0099887766"]["isPanAndTilt"] is True
 
-        # 4. Doorbell ring event dispatches trigger & wakes 30s P2P clip capture
-        await client.handle_message(
-            {
-                "type": "event",
-                "event": {
-                    "source": "device",
-                    "event": "rings",
-                    "serialNumber": "T8224P0011223344",
-                    "state": True,
-                },
-            }
-        )
+        # 4. PTZ sends device.action with direction verb
+        ok = await client.pan_and_tilt("T8410P0099887766", "left")
+        assert ok is True
+        assert ("device.action", {"sn": "T8410P0099887766", "action": "left"}) in sent_commands
+
+        # 5. doorbellPress event dispatches ring trigger & wakes 30s live clip capture
+        await client.handle_message({"event": "doorbellPress", "deviceSn": "T8224P0011223344"})
         assert len(received_events) == 1
         assert received_events[0]["event_type"] == "ring"
         assert p2p_started == [("T8224P0011223344", "front_doorbell", 30)]
@@ -113,9 +164,7 @@ async def test_eufy_bridge_auth_discovery_and_doorbell_ring(tmp_path: Path):
 
 
 @pytest.mark.asyncio
-async def test_eufy_battery_updates_via_property_changed_and_poll_refresh(tmp_path: Path):
-    import asyncio
-
+async def test_eufy_battery_updates_via_events_and_poll(tmp_path: Path):
     cfg = Settings(
         data_dir=tmp_path / "data",
         models_dir=tmp_path / "models",
@@ -127,6 +176,8 @@ async def test_eufy_battery_updates_via_property_changed_and_poll_refresh(tmp_pa
 
     try:
         client = EufyBridgeClient(cfg, db)
+        client.ws_connected = True
+        client.driver_connected = True
         updates = []
 
         async def _on_updated(serial: str, info: dict):
@@ -134,71 +185,51 @@ async def test_eufy_battery_updates_via_property_changed_and_poll_refresh(tmp_pa
 
         client.on_device_updated = _on_updated
 
-        # 1. Initial discovery sets battery to 52
-        client._ingest_initial_state(
-            {
-                "state": {
-                    "driver": {"connected": True},
-                    "devices": [
-                        {"serialNumber": "T8224FRONT", "name": "Front Door Doorbell", "model": "T8224", "battery": 52},
-                    ],
-                }
-            },
-            schedule_fetch=False,
+        # 1. Initial store sets battery to 52
+        client._store_device_info(
+            {"sn": "T8224FRONT", "name": "Front Door Doorbell", "model": "T8224", "state": {"battery": 52}}
         )
         await asyncio.sleep(0)
         assert client.discovered_devices["T8224FRONT"]["battery"] == 52
         assert updates[-1] == ("T8224FRONT", 52)
 
-        # 2. Partial dict without battery (or battery=None) must NOT clobber existing battery
-        client._store_device_info({"serialNumber": "T8224FRONT", "name": "Front Door Doorbell", "battery": None})
+        # 2. Partial dict with battery=None must NOT clobber existing battery
+        client._store_device_info({"sn": "T8224FRONT", "name": "Front Door Doorbell", "state": {"battery": None}})
         assert client.discovered_devices["T8224FRONT"]["battery"] == 52
 
-        # 3. Live "property changed" updates battery even for a previously unseen serial
+        # 3. Live batteryLevel event (string percentage) updates unseen serial
+        await client.handle_message({"event": "batteryLevel", "deviceSn": "T8224GATE", "to": "98"})
+        await asyncio.sleep(0)
+        assert client.discovered_devices["T8224GATE"]["battery"] == 98
+        assert updates[-1] == ("T8224GATE", 98)
+
+        # 4. Live propertyChanged event updates battery
         await client.handle_message(
-            {
-                "type": "event",
-                "event": {
-                    "source": "device",
-                    "event": "property changed",
-                    "serialNumber": "T8224GATE",
-                    "name": "battery",
-                    "value": 41,
-                },
-            }
+            {"event": "propertyChanged", "deviceSn": "T8224FRONT", "property": "battery", "value": 100}
         )
         await asyncio.sleep(0)
-        assert client.discovered_devices["T8224GATE"]["battery"] == 41
-        assert updates[-1] == ("T8224GATE", 41)
+        assert client.discovered_devices["T8224FRONT"]["battery"] == 100
+        assert updates[-1] == ("T8224FRONT", 100)
 
-        # 4. poll_refresh_devices triggers driver.poll_refresh + device.get_properties even when name is already cached
-        sent_commands = []
-        client.ws_connected = True
-
-        async def _fake_send(command: str, params=None, timeout: float = 15.0):
-            sent_commands.append((command, params))
-            if command == "driver.poll_refresh":
-                return {}
-            if command == "device.get_properties":
-                sn = params["serialNumber"]
+        # 5. poll_refresh_devices reads devices.list and propagates changes
+        async def _fake_send(command: str, params=None, timeout: float = 20.0):
+            if command == "devices.list":
                 return {
-                    "serialNumber": sn,
-                    "properties": {
-                        "name": "Front Door Doorbell" if sn == "T8224FRONT" else "FrontGate Doorbell",
-                        "model": "T8224",
-                        "battery": 47 if sn == "T8224FRONT" else 39,
-                    },
+                    "ok": True,
+                    "devices": [
+                        {"sn": "T8224FRONT", "name": "Front Door Doorbell", "model": "T8224", "state": {"battery": 99}},
+                        {"sn": "T8224GATE", "name": "FrontGate Doorbell", "model": "T8224", "state": {"battery": 100}},
+                    ],
                 }
-            return {}
+            return {"ok": True}
 
         client.send_command = _fake_send  # type: ignore[method-assign]
-        await client.poll_refresh_devices(settle_seconds=0)
+        await client.poll_refresh_devices()
         await asyncio.sleep(0)
 
-        assert sent_commands[0] == ("driver.poll_refresh", None)
-        assert client.discovered_devices["T8224FRONT"]["battery"] == 47
-        assert client.discovered_devices["T8224GATE"]["battery"] == 39
-        assert ("T8224FRONT", 47) in updates
-        assert ("T8224GATE", 39) in updates
+        assert client.discovered_devices["T8224FRONT"]["battery"] == 99
+        assert client.discovered_devices["T8224GATE"]["battery"] == 100
+        assert ("T8224FRONT", 99) in updates
+        assert ("T8224GATE", 100) in updates
     finally:
         await db.close()

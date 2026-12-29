@@ -1,21 +1,22 @@
 services:
   eufy-security-ws:
-    image: bropat/eufy-security-ws:latest
+    image: ghcr.io/mega-yfue/ha-eufy-sdk-bridge:latest
     container_name: openbase-eufy-ws
     restart: unless-stopped
     environment:
-      USERNAME: ${EUFY_USERNAME:-}
-      PASSWORD: ${EUFY_PASSWORD:-}
-      COUNTRY: ${EUFY_COUNTRY:-US}
-      LANGUAGE: ${EUFY_LANGUAGE:-en}
-      TRUSTED_DEVICE_NAME: ${EUFY_TRUSTED_DEVICE_NAME:-OpenBase}
-      P2P_CONNECTION_SETUP: ${EUFY_P2P_CONNECTION_SETUP:-2}
-      STATION_IP_ADDRESSES: ${EUFY_STATION_IP_ADDRESSES:-}
-      DEBUG: ${EUFY_DEBUG:-}
-      EVENT_DURATION_SECONDS: "15"
-      POLLING_INTERVAL_MINUTES: ${EUFY_POLLING_INTERVAL_MINUTES:-15}
+      EUFY_EMAIL: ${EUFY_USERNAME:-}
+      EUFY_PASSWORD: ${EUFY_PASSWORD:-}
+      EUFY_COUNTRY: ${EUFY_COUNTRY:-AU}
+      BRIDGE_HOST: "0.0.0.0"
+      BRIDGE_PORT: "3000"
+      BRIDGE_SELF_HOST: "eufy-security-ws"
+      GO2RTC_ENABLE: "0"
+      STREAM_INSTANT_START: "0"
+      SNAPSHOT_LIVE: "auto"
+      EUFY_POLL_MS: "${EUFY_POLL_MS:-600000}"
+      BRIDGE_DEBUG: "${EUFY_DEBUG:-}"
     volumes:
-      - openbase_eufy_ws:/data
+      - openbase_eufy_bridge:/app/data
     ports:
       - "${EUFY_WS_PORT:-3000}:3000"
     networks:
@@ -37,7 +38,7 @@ services:
       OPENBASE_DATA_DIR: "/app/data"
       OPENBASE_MODELS_DIR: "/app/models"
       OPENBASE_CONFIG_FILE: "/app/config/cameras.yaml"
-      OPENBASE_EUFY_WS_URL: "ws://eufy-security-ws:3000"
+      OPENBASE_EUFY_WS_URL: "ws://eufy-security-ws:3000/ws"
       OPENBASE_EUFY_ENABLED: "${EUFY_ENABLED:-true}"
       OPENBASE_EUFY_POLL_INTERVAL_SECONDS: "${EUFY_POLL_INTERVAL_SECONDS:-900}"
       OPENBASE_HARDWARE_PROFILE: "${OPENBASE_HARDWARE_PROFILE:-laptop}"
@@ -70,7 +71,7 @@ volumes:
   openbase_config:
   openbase_data:
   openbase_models:
-  openbase_eufy_ws:
+  openbase_eufy_bridge:
 
 networks:
   openbase-net:

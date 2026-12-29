@@ -293,13 +293,13 @@ function renderCameras() {
         await api.startLive(camId, 60);
         toast("Waking doorbell P2P stream...");
         await loadCameras();
-        // Poll until HLS stream starts or watchdog reverts to standby
+        // Poll until HLS playlist is ready or watchdog reverts to standby (C30 wakes in ~8-13s)
         let attempts = 0;
         const poll = setInterval(async () => {
           attempts += 1;
           await loadCameras();
           const c = state.cameras.find((x) => x.id === camId);
-          if (!c || c.status === "streaming" || c.status === "standby" || attempts >= 8) {
+          if (!c || (c.status === "streaming" && c.hls_url) || c.status === "standby" || attempts >= 16) {
             clearInterval(poll);
           }
         }, 1800);
@@ -645,6 +645,18 @@ async function refreshEufyDiscovery() {
   const container = $("#discoveredDevicesList");
   try {
     const data = await api.discoverEufy();
+    if (Array.isArray(data.devices)) {
+      for (const d of data.devices) {
+        if (d.battery !== null && d.battery !== undefined) {
+          const cam = state.cameras.find((c) => c.eufy_serial === d.serialNumber);
+          if (cam) {
+            cam.battery = d.battery;
+            const badge = document.querySelector(`[data-battery-pill="${CSS.escape(cam.id)}"]`);
+            if (badge) badge.textContent = `${d.battery}% battery`;
+          }
+        }
+      }
+    }
     if (!data.bridge_connected) {
       container.innerHTML = `<div class="muted">eufy-security-ws bridge is offline. Check your Eufy credentials in .env and Docker logs.</div>`;
       return;
@@ -671,7 +683,7 @@ async function refreshEufyDiscovery() {
         <div class="discovered-item">
           <div>
             <strong>${esc(d.name || d.serialNumber)}</strong> ${boundBadge}
-            <div class="mono">${esc(d.serialNumber)} · ${esc(d.model || "")}</div>
+            <div class="mono">${esc(d.serialNumber)} · ${esc(d.model || "")}${d.battery !== null && d.battery !== undefined ? ` · ${d.battery}% battery` : ""}</div>
           </div>
           <div class="header-actions">
             <select data-bind-select="${esc(d.serialNumber)}" aria-label="Choose OpenBase camera to bind">

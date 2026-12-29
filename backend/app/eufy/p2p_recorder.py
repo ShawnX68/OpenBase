@@ -14,10 +14,36 @@ logger = logging.getLogger("openbase.eufy.p2p_recorder")
 P2PFrameCallback = Callable[[str, bytes], Awaitable[None]]
 
 
+def detect_annexb_codec(data: bytes) -> str:
+    """
+    Inspect an Annex-B bitstream chunk and return 'hevc' when both HEVC VPS (32)
+    and SPS (33) NAL units are present, otherwise 'h264'.
+    """
+    vps = False
+    sps265 = False
+    limit = len(data) - 4
+    i = 0
+    while i < limit:
+        if data[i] == 0 and data[i + 1] == 0 and data[i + 2] == 1:
+            b = data[i + 3]
+            if (b & 0x80) == 0 and (b & 0x1F) == 7:
+                return "h264"
+            nal_type_265 = (b >> 1) & 0x3F
+            if data[i + 4] == 0x01:
+                if nal_type_265 == 32:
+                    vps = True
+                elif nal_type_265 == 33:
+                    sps265 = True
+            i += 3
+        else:
+            i += 1
+    return "hevc" if (vps and sps265) else "h264"
+
+
 class P2PStreamRecorder:
     """
-    Accepts raw H.264 Annex-B video packets streamed over `eufy-security-ws`
-    ("livestream video data") and pipes them into a single FFmpeg process to produce:
+    Accepts raw Annex-B H.264/HEVC video packets streamed from `ha-eufy-sdk-bridge`
+    (`/stream/<sn>`) and pipes them into a single FFmpeg process to produce:
       1. An MP4 event clip (stream copy, faststart)
       2. A live HLS playlist for browser playback while the doorbell is awake
       3. 1-FPS JPEG snapshots over stdout for local AI object + face recognition
@@ -40,17 +66,30 @@ class P2PStreamRecorder:
         self.started_at: float = 0.0
         self.bytes_received: int = 0
         self.active: bool = False
+        self.codec: str = "h264"
 
         self._proc: Optional[asyncio.subprocess.Process] = None
         self._reader_task: Optional[asyncio.Task] = None
         self._stderr_task: Optional[asyncio.Task] = None
 
-    async def start(self) -> bool:
+    def _clear_stale_hls(self) -> None:
+        if not self.hls_dir.exists():
+            return
+        for item in self.hls_dir.iterdir():
+            if item.suffix in (".m3u8", ".ts", ".m4s", ".mp4"):
+                try:
+                    item.unlink()
+                except OSError:
+                    pass
+
+    async def start(self, codec: str = "h264") -> bool:
         if shutil.which("ffmpeg") is None:
             logger.error("FFmpeg not found; cannot record P2P stream for %s", self.camera_id)
             return False
 
+        self.codec = "hevc" if codec == "hevc" else "h264"
         self.hls_dir.mkdir(parents=True, exist_ok=True)
+        self._clear_stale_hls()
         if self.clip_path:
             self.clip_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -62,44 +101,53 @@ class P2PStreamRecorder:
             "-fflags",
             "+genpts+nobuffer",
             "-f",
-            "h264",
+            self.codec,
             "-i",
             "pipe:0",
         ]
 
         # Output 1: Event MP4 clip (if recording an event)
         if self.clip_path:
-            cmd.extend(
-                [
-                    "-map",
-                    "0:v:0",
-                    "-c:v",
-                    "copy",
-                    "-movflags",
-                    "+faststart",
-                    "-y",
-                    str(self.clip_path),
-                ]
-            )
+            clip_args = ["-map", "0:v:0", "-c:v", "copy"]
+            if self.codec == "hevc":
+                clip_args.extend(["-tag:v", "hvc1"])
+            clip_args.extend(["-movflags", "+faststart", "-y", str(self.clip_path)])
+            cmd.extend(clip_args)
 
         # Output 2: Live HLS stream for dashboard while doorbell is awake
-        cmd.extend(
+        # H.264 uses stream-copy (near-zero CPU); HEVC transcodes to H.264 for universal browser HLS playback.
+        hls_args = ["-map", "0:v:0"]
+        if self.codec == "hevc":
+            hls_args.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "ultrafast",
+                    "-tune",
+                    "zerolatency",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-g",
+                    "30",
+                ]
+            )
+        else:
+            hls_args.extend(["-c:v", "copy"])
+        hls_args.extend(
             [
-                "-map",
-                "0:v:0",
-                "-c:v",
-                "copy",
                 "-f",
                 "hls",
                 "-hls_time",
-                "2",
+                "1",
                 "-hls_list_size",
-                "6",
+                "5",
                 "-hls_flags",
                 "delete_segments+independent_segments",
                 str(self.hls_dir / "index.m3u8"),
             ]
         )
+        cmd.extend(hls_args)
 
         # Output 3: 1-FPS JPEG frames piped to stdout for local AI + snapshot
         cmd.extend(
