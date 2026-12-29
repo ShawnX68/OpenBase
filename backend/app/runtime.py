@@ -48,6 +48,7 @@ class OpenBaseRuntime:
             on_clip_saved=self._handle_p2p_clip_saved,
         )
         self.eufy.on_stream_error = self._handle_stream_error
+        self.eufy.on_device_updated = self._handle_device_updated
 
         self._ws_clients: Set[WebSocket] = set()
 
@@ -98,6 +99,18 @@ class OpenBaseRuntime:
 
     async def _handle_stream_error(self, camera_id: str, message: str) -> None:
         await self.broadcast_ws({"type": "stream_error", "camera_id": camera_id, "message": message})
+
+    async def _handle_device_updated(self, serial: str, info: Dict[str, Any]) -> None:
+        cam = await self.db.get_camera_by_serial(serial)
+        if not cam:
+            return
+        await self.broadcast_ws(
+            {
+                "type": "device_updated",
+                "camera_id": cam["id"],
+                "battery": info.get("battery"),
+            }
+        )
 
     async def _handle_eufy_trigger(self, payload: Dict[str, Any]) -> None:
         cam = payload["camera"]

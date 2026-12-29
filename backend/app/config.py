@@ -28,6 +28,7 @@ class Settings(BaseSettings):
     # Eufy WebSocket bridge (bropat/eufy-security-ws)
     eufy_enabled: bool = True
     eufy_ws_url: str = "ws://eufy-security-ws:3000"
+    eufy_poll_interval_seconds: int = 900  # 15 min cloud-only refresh (battery, online status)
 
     # Storage & recording
     max_storage_gb: float = 100.0

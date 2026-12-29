@@ -201,8 +201,8 @@ function renderCameras() {
       const canStream = Boolean(cam.hls_url) && ["recording", "online", "streaming"].includes(cam.status);
       const batteryBadge =
         cam.battery !== null && cam.battery !== undefined
-          ? `<span class="pill">${cam.battery}% battery</span>`
-          : `<span class="pill">${isP2P ? "P2P battery" : "RTSP wired"}</span>`;
+          ? `<span class="pill" data-battery-pill="${esc(cam.id)}">${cam.battery}% battery</span>`
+          : `<span class="pill" data-battery-pill="${esc(cam.id)}">${isP2P ? "P2P battery" : "RTSP wired"}</span>`;
 
       const stageContent = canStream
         ? `<video id="vid-${esc(cam.id)}" muted autoplay playsinline controls></video>`
@@ -865,6 +865,13 @@ function init() {
     } else if (msg.type === "stream_error") {
       toast(msg.message || "Camera stream failed to connect", "warn");
       if (state.view === "cameras") loadCameras();
+    } else if (msg.type === "device_updated" && msg.camera_id) {
+      const cam = state.cameras.find((c) => c.id === msg.camera_id);
+      if (cam && msg.battery !== null && msg.battery !== undefined) {
+        cam.battery = msg.battery;
+        const badge = document.querySelector(`[data-battery-pill="${CSS.escape(msg.camera_id)}"]`);
+        if (badge) badge.textContent = `${msg.battery}% battery`;
+      }
     }
   });
 

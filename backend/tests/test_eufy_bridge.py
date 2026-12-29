@@ -110,3 +110,95 @@ async def test_eufy_bridge_auth_discovery_and_doorbell_ring(tmp_path: Path):
         assert p2p_started == [("T8224P0011223344", "front_doorbell", 30)]
     finally:
         await db.close()
+
+
+@pytest.mark.asyncio
+async def test_eufy_battery_updates_via_property_changed_and_poll_refresh(tmp_path: Path):
+    import asyncio
+
+    cfg = Settings(
+        data_dir=tmp_path / "data",
+        models_dir=tmp_path / "models",
+        config_file=tmp_path / "config" / "cameras.yaml",
+    )
+    cfg.ensure_dirs()
+    db = Database(cfg.db_path)
+    await db.connect()
+
+    try:
+        client = EufyBridgeClient(cfg, db)
+        updates = []
+
+        async def _on_updated(serial: str, info: dict):
+            updates.append((serial, info.get("battery")))
+
+        client.on_device_updated = _on_updated
+
+        # 1. Initial discovery sets battery to 52
+        client._ingest_initial_state(
+            {
+                "state": {
+                    "driver": {"connected": True},
+                    "devices": [
+                        {"serialNumber": "T8224FRONT", "name": "Front Door Doorbell", "model": "T8224", "battery": 52},
+                    ],
+                }
+            },
+            schedule_fetch=False,
+        )
+        await asyncio.sleep(0)
+        assert client.discovered_devices["T8224FRONT"]["battery"] == 52
+        assert updates[-1] == ("T8224FRONT", 52)
+
+        # 2. Partial dict without battery (or battery=None) must NOT clobber existing battery
+        client._store_device_info({"serialNumber": "T8224FRONT", "name": "Front Door Doorbell", "battery": None})
+        assert client.discovered_devices["T8224FRONT"]["battery"] == 52
+
+        # 3. Live "property changed" updates battery even for a previously unseen serial
+        await client.handle_message(
+            {
+                "type": "event",
+                "event": {
+                    "source": "device",
+                    "event": "property changed",
+                    "serialNumber": "T8224GATE",
+                    "name": "battery",
+                    "value": 41,
+                },
+            }
+        )
+        await asyncio.sleep(0)
+        assert client.discovered_devices["T8224GATE"]["battery"] == 41
+        assert updates[-1] == ("T8224GATE", 41)
+
+        # 4. poll_refresh_devices triggers driver.poll_refresh + device.get_properties even when name is already cached
+        sent_commands = []
+        client.ws_connected = True
+
+        async def _fake_send(command: str, params=None, timeout: float = 15.0):
+            sent_commands.append((command, params))
+            if command == "driver.poll_refresh":
+                return {}
+            if command == "device.get_properties":
+                sn = params["serialNumber"]
+                return {
+                    "serialNumber": sn,
+                    "properties": {
+                        "name": "Front Door Doorbell" if sn == "T8224FRONT" else "FrontGate Doorbell",
+                        "model": "T8224",
+                        "battery": 47 if sn == "T8224FRONT" else 39,
+                    },
+                }
+            return {}
+
+        client.send_command = _fake_send  # type: ignore[method-assign]
+        await client.poll_refresh_devices(settle_seconds=0)
+        await asyncio.sleep(0)
+
+        assert sent_commands[0] == ("driver.poll_refresh", None)
+        assert client.discovered_devices["T8224FRONT"]["battery"] == 47
+        assert client.discovered_devices["T8224GATE"]["battery"] == 39
+        assert ("T8224FRONT", 47) in updates
+        assert ("T8224GATE", 39) in updates
+    finally:
+        await db.close()

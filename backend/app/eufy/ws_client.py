@@ -97,10 +97,12 @@ class EufyBridgeClient:
         self._last_seen: Dict[str, str] = {}
         self._watchdog_tasks: Dict[str, asyncio.Task] = {}
         self.on_stream_error: Optional[Callable[[str, str], Awaitable[None]]] = None
+        self.on_device_updated: Optional[Callable[[str, Dict[str, Any]], Awaitable[None]]] = None
 
         self._ws: Any = None
         self._pending: Dict[str, asyncio.Future] = {}
         self._task: Optional[asyncio.Task] = None
+        self._poll_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
 
     async def start(self) -> None:
@@ -109,6 +111,8 @@ class EufyBridgeClient:
             return
         self._stop_event.clear()
         self._task = asyncio.create_task(self._connection_loop(), name="eufy-ws-client")
+        if self.settings.eufy_poll_interval_seconds > 0:
+            self._poll_task = asyncio.create_task(self._poll_loop(), name="eufy-ws-poll")
 
     async def stop(self) -> None:
         self._stop_event.set()
@@ -119,12 +123,15 @@ class EufyBridgeClient:
                 await self._ws.close()
             except Exception:
                 pass
-        if self._task:
-            self._task.cancel()
-            try:
-                await self._task
-            except asyncio.CancelledError:
-                pass
+        for task in (self._poll_task, self._task):
+            if task:
+                task.cancel()
+                try:
+                    await task
+                except asyncio.CancelledError:
+                    pass
+        self._poll_task = None
+        self._task = None
 
     async def _connection_loop(self) -> None:
         backoff = 3.0
@@ -169,7 +176,7 @@ class EufyBridgeClient:
             await self.send_command("set_api_schema", {"schemaVersion": 21})
             state_resp = await self.send_command("start_listening")
             if isinstance(state_resp, dict):
-                self._ingest_initial_state(state_resp)
+                self._ingest_initial_state(state_resp, force_fetch=True)
             if not self.driver_connected:
                 await self.send_command("driver.connect")
             await reader
@@ -205,7 +212,13 @@ class EufyBridgeClient:
         finally:
             self._pending.pop(msg_id, None)
 
-    def _ingest_initial_state(self, result: Dict[str, Any]) -> None:
+    def _ingest_initial_state(
+        self,
+        result: Dict[str, Any],
+        *,
+        schedule_fetch: bool = True,
+        force_fetch: bool = False,
+    ) -> None:
         state = result.get("state", result)
         driver = state.get("driver", {})
         self.driver_connected = bool(driver.get("connected", False))
@@ -222,10 +235,11 @@ class EufyBridgeClient:
                 elif isinstance(dev, dict) and dev.get("serialNumber"):
                     self._store_device_info(dev)
 
-        # Fetch full properties for discovered devices if only serial strings arrived
-        for serial, info in list(self.discovered_devices.items()):
-            if "name" not in info and self.ws_connected:
-                asyncio.create_task(self._fetch_device_properties(serial))
+        # Fetch full properties for discovered devices (schema v21 returns serial strings)
+        if schedule_fetch and self.ws_connected:
+            for serial, info in list(self.discovered_devices.items()):
+                if force_fetch or "name" not in info:
+                    asyncio.create_task(self._fetch_device_properties(serial))
 
     async def _fetch_device_properties(self, serial: str) -> None:
         try:
@@ -237,27 +251,51 @@ class EufyBridgeClient:
         except Exception as exc:
             logger.debug("Failed fetching properties for %s: %s", serial, exc)
 
+    def _notify_device_updated(self, serial: str) -> None:
+        if not self.on_device_updated:
+            return
+        info = self.discovered_devices.get(serial)
+        if not info:
+            return
+        try:
+            asyncio.get_running_loop().create_task(self.on_device_updated(serial, dict(info)))
+        except RuntimeError:
+            pass
+
     def _store_device_info(self, raw: Dict[str, Any]) -> None:
         serial = str(raw.get("serialNumber", ""))
         if not serial:
             return
         existing = self.discovered_devices.get(serial, {"serialNumber": serial})
+        prev_battery = existing.get("battery")
+        prev_online = existing.get("online")
+
         model = str(raw.get("model") or existing.get("model") or "")
         name = str(raw.get("name") or existing.get("name") or serial)
         is_doorbell = "doorbell" in name.lower() or model.upper().startswith(("T82", "E82"))
         is_ptz = "pan" in name.lower() or "tilt" in name.lower() or model.upper().startswith("T841")
+
+        raw_battery = raw.get("battery")
+        if isinstance(raw_battery, (int, float)) and not isinstance(raw_battery, bool):
+            battery: Optional[int] = int(round(raw_battery))
+        else:
+            battery = existing.get("battery")
+
+        online = raw.get("state", existing.get("online", 1)) != 0
         existing.update(
             {
                 "serialNumber": serial,
                 "name": name,
                 "model": model or ("Video Doorbell" if is_doorbell else "Eufy Camera"),
-                "battery": raw.get("battery", existing.get("battery")),
+                "battery": battery,
                 "isDoorbell": is_doorbell,
                 "isPanAndTilt": is_ptz,
-                "online": raw.get("state", existing.get("online", 1)) != 0,
+                "online": online,
             }
         )
         self.discovered_devices[serial] = existing
+        if battery != prev_battery or online != prev_online:
+            self._notify_device_updated(serial)
 
     async def handle_message(self, msg: Dict[str, Any]) -> None:
         msg_type = msg.get("type")
@@ -291,7 +329,7 @@ class EufyBridgeClient:
             self.captcha_id = None
             self.captcha_image = None
             logger.info("Eufy driver authenticated and connected")
-            asyncio.create_task(self.refresh_devices())
+            asyncio.create_task(self.refresh_devices(poll_cloud=False))
         elif ev_name == "disconnected":
             self.driver_connected = False
         elif ev_name == "verify code":
@@ -329,8 +367,16 @@ class EufyBridgeClient:
         if ev_name == "property changed":
             prop_name = event.get("name")
             prop_val = event.get("value")
-            if serial in self.discovered_devices and prop_name:
-                self.discovered_devices[serial][prop_name] = prop_val
+            if prop_name:
+                info = self.discovered_devices.setdefault(serial, {"serialNumber": serial})
+                prev_val = info.get(prop_name)
+                if prop_name == "battery" and isinstance(prop_val, (int, float)) and not isinstance(prop_val, bool):
+                    prop_val = int(round(prop_val))
+                info[prop_name] = prop_val
+                if prop_name in ("battery", "state") and prop_val != prev_val:
+                    if prop_name == "state":
+                        info["online"] = prop_val != 0
+                    self._notify_device_updated(serial)
             if prop_name == "ringing" and prop_val is True:
                 await self._handle_trigger_event(serial, "ring", event)
             elif prop_name == "picture" and isinstance(prop_val, dict):
@@ -523,13 +569,52 @@ class EufyBridgeClient:
         self.captcha_id = None
         self.captcha_image = None
 
-    async def refresh_devices(self) -> List[Dict[str, Any]]:
+    async def _poll_loop(self) -> None:
+        interval = max(60, int(self.settings.eufy_poll_interval_seconds))
+        while not self._stop_event.is_set():
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=interval)
+                break
+            except asyncio.TimeoutError:
+                pass
+            if self.ws_connected and self.driver_connected:
+                await self.poll_refresh_devices()
+
+    async def poll_refresh_devices(self, settle_seconds: float = 2.0) -> None:
+        """Ask eufy-security-ws to refresh Eufy cloud data (battery, status) without waking P2P."""
+        if not self.ws_connected:
+            return
+        try:
+            await self.send_command("driver.poll_refresh", timeout=20.0)
+        except Exception as exc:
+            logger.debug("driver.poll_refresh failed: %s", exc)
+        if settle_seconds > 0:
+            try:
+                await asyncio.wait_for(self._stop_event.wait(), timeout=settle_seconds)
+                return
+            except asyncio.TimeoutError:
+                pass
+        serials = list(self.discovered_devices.keys())
+        if serials and self.ws_connected:
+            await asyncio.gather(*(self._fetch_device_properties(s) for s in serials), return_exceptions=True)
+
+    async def refresh_devices(self, *, poll_cloud: bool = True, settle_seconds: float = 1.5) -> List[Dict[str, Any]]:
         if not self.ws_connected:
             return list(self.discovered_devices.values())
         try:
+            if poll_cloud and self.driver_connected:
+                try:
+                    await self.send_command("driver.poll_refresh", timeout=15.0)
+                    if settle_seconds > 0:
+                        await asyncio.sleep(settle_seconds)
+                except Exception as exc:
+                    logger.debug("refresh_devices poll_refresh skipped: %s", exc)
             resp = await self.send_command("start_listening")
             if isinstance(resp, dict):
-                self._ingest_initial_state(resp)
+                self._ingest_initial_state(resp, schedule_fetch=False)
+            serials = list(self.discovered_devices.keys())
+            if serials:
+                await asyncio.gather(*(self._fetch_device_properties(s) for s in serials), return_exceptions=True)
         except Exception as exc:
             logger.debug("refresh_devices failed: %s", exc)
         return list(self.discovered_devices.values())
